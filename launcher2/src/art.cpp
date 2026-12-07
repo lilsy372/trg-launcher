@@ -95,8 +95,12 @@ void SmallBlur(const std::vector<unsigned char>& src, int w, int h, std::vector<
 }
 
 // The cached file of a kind, whichever extension it was saved with ("" when none).
-fs::path CachedFile(int id, ArtKind kind) {
+fs::path CachedFile(int id, ArtKind kind, bool allow_local_hero = true) {
   std::error_code ec;
+  if (allow_local_hero && kind == ArtKind::kHero) {
+    fs::path custom = fs::u8path(ArtFolder(id)) / "hero-local.png";
+    if (fs::exists(custom, ec) && fs::file_size(custom, ec) > 0) return custom;
+  }
   for (const char* ext : kExtensions) {
     fs::path p = fs::u8path(ArtFolder(id)) / (std::string(ArtName(kind)) + ext);
     if (fs::exists(p, ec) && fs::file_size(p, ec) > 0) return p;
@@ -135,11 +139,13 @@ void ArtCache::Start() {
 
 void ArtCache::Worker() {
   int fetched = 0, failed = 0;
+  bool custom_hero_failed = false;
   for (size_t g = 0; g < ids_.size() && !stop_; ++g) {
     for (int k = 0; k < int(ArtKind::kCount) && !stop_; ++k) {
       const ArtKind kind = ArtKind(k);
       std::string bytes;
       fs::path cached = CachedFile(ids_[g], kind);
+      const bool custom_hero = !cached.empty() && cached.filename() == "hero-local.png";
       if (cached.empty() || !ReadFile(cached, bytes)) {
         std::string ext;
         {
@@ -159,9 +165,13 @@ void ArtCache::Worker() {
       }
       Decoded d{int(g), k, 0, 0, {}};
       if (!Decode(bytes, d.width, d.height, d.rgba)) {
-        // A damaged cache file: delete it so the next start fetches it again.
-        std::error_code ec;
-        if (!cached.empty()) fs::remove(cached, ec);
+        if (custom_hero) {
+          custom_hero_failed = true;
+        } else {
+          // A damaged downloaded cache file: delete it so the next start fetches it again.
+          std::error_code ec;
+          if (!cached.empty()) fs::remove(cached, ec);
+        }
         continue;
       }
       if (kind == ArtKind::kHero) {
@@ -175,7 +185,9 @@ void ArtCache::Worker() {
     }
   }
   std::lock_guard<std::mutex> lock(mu_);
-  status_ = failed ? "Some game art could not be downloaded; it is tried again next time." : "";
+  status_ = custom_hero_failed ? "Custom background could not be loaded; remove hero-local.png to restore cached art."
+                               : failed ? "Some game art could not be downloaded; it is tried again next time."
+                                        : "";
   (void)fetched;
 }
 

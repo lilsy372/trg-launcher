@@ -28,6 +28,7 @@ add_library(trg_launcher2 STATIC
   src/hub.cpp
   src/install.cpp
   src/install_screen.cpp
+  src/localization.cpp
   src/package.cpp
   src/package_finder.cpp
   src/saves.cpp

@@ -6,11 +6,24 @@
 #include <string>
 
 #include <trg/platform.h>
+#include <trg/hub.h>
 
 namespace trg::hub {
 
+struct XexExecutionInfo {
+  uint32_t media_id = 0;
+  uint32_t version = 0;
+  uint32_t base_version = 0;
+  uint32_t title_id = 0;
+};
+
 // The title ID in an STFS package's header (LIVE, PIRS or CON), or 0 when the file is not one.
 uint32_t ReadPackageTitleId(const std::string& utf8_file);
+bool ReadXexExecutionInfo(const std::string& utf8_xex, XexExecutionInfo* info);
+std::string XexVersionString(uint32_t value);
+bool IsXexMetadataCompatible(const XexExecutionInfo& info, const GameInfo& game, std::string* error = nullptr);
+bool IsXexCompatible(const std::string& utf8_xex, const GameInfo& game, std::string* error = nullptr);
+bool IsGameDataValid(const std::string& utf8_root, const GameInfo& game, std::string* error = nullptr);
 // The title ID in a default.xex (its execution info header), or 0.
 uint32_t ReadXexTitleId(const std::string& utf8_xex);
 

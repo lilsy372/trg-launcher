@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <vector>
 
 #include "stfs_package.h"
+#include <trg/updater.h>
 
 namespace trg::hub {
 namespace fs = std::filesystem;
@@ -42,20 +44,127 @@ uint32_t ReadPackageTitleId(const std::string& utf8_file) {
 }
 
 uint32_t ReadXexTitleId(const std::string& utf8_xex) {
+  XexExecutionInfo info;
+  return ReadXexExecutionInfo(utf8_xex, &info) ? info.title_id : 0;
+}
+
+bool ReadXexExecutionInfo(const std::string& utf8_xex, XexExecutionInfo* info) {
+  if (!info) return false;
   std::ifstream f(fs::u8path(utf8_xex), std::ios::binary);
-  std::vector<uint8_t> h(0x1000);
-  f.read(reinterpret_cast<char*>(h.data()), std::streamsize(h.size()));
-  const size_t got = size_t(f.gcount());
-  if (got < 0x18 || h[0] != 'X' || h[1] != 'E' || h[2] != 'X' || h[3] != '2') return 0;
-  const uint32_t count = Be32(&h[0x14]);
-  for (uint32_t i = 0; i < count && 0x20 + i * 8 <= got; ++i) {
-    const uint8_t* e = &h[0x18 + i * 8];
-    if (Be32(e) != 0x00040006) continue;  // execution info: media ID, version, base version, title ID
-    const uint32_t at = Be32(e + 4);
-    if (at + 16 > got) return 0;
-    return Be32(&h[at + 12]);
+  if (!f) return false;
+
+  f.seekg(0, std::ios::end);
+  const std::streamoff file_size = f.tellg();
+  if (file_size < 0x18) return false;
+
+  std::array<uint8_t, 0x18> header{};
+  f.seekg(0, std::ios::beg);
+  if (!f.read(reinterpret_cast<char*>(header.data()), std::streamsize(header.size())) ||
+      header[0] != 'X' || header[1] != 'E' || header[2] != 'X' || header[3] != '2') {
+    return false;
   }
-  return 0;
+
+  const uint32_t count = Be32(&header[0x14]);
+  const uint64_t table_end = 0x18ull + uint64_t(count) * 8;
+  if (table_end > uint64_t(file_size)) return false;
+
+  std::array<uint8_t, 8> entry{};
+  std::array<uint8_t, 0x18> execution_info{};
+  for (uint32_t i = 0; i < count; ++i) {
+    f.seekg(std::streamoff(0x18ull + uint64_t(i) * 8), std::ios::beg);
+    if (!f.read(reinterpret_cast<char*>(entry.data()), std::streamsize(entry.size()))) return false;
+    if (Be32(entry.data()) != 0x00040006) continue;
+
+    const uint32_t offset = Be32(&entry[4]);
+    if (uint64_t(offset) + execution_info.size() > uint64_t(file_size)) return false;
+    f.seekg(std::streamoff(offset), std::ios::beg);
+    if (!f.read(reinterpret_cast<char*>(execution_info.data()), std::streamsize(execution_info.size())))
+      return false;
+
+    info->media_id = Be32(&execution_info[0]);
+    info->version = Be32(&execution_info[4]);
+    info->base_version = Be32(&execution_info[8]);
+    info->title_id = Be32(&execution_info[12]);
+    return true;
+  }
+  return false;
+}
+
+std::string XexVersionString(uint32_t value) {
+  return std::to_string((value >> 28) & 0xF) + "." + std::to_string((value >> 24) & 0xF) + "." +
+         std::to_string((value >> 8) & 0xFFFF) + "." + std::to_string(value & 0xFF);
+}
+
+bool IsXexMetadataCompatible(const XexExecutionInfo& info, const GameInfo& game, std::string* error) {
+  auto fail = [error](const std::string& message) {
+    if (error) *error = message;
+    return false;
+  };
+
+  if (info.title_id != game.title_id) {
+    char actual[9], expected[9];
+    std::snprintf(actual, sizeof actual, "%08X", info.title_id);
+    std::snprintf(expected, sizeof expected, "%08X", game.title_id);
+    return fail("The XEX title ID is " + std::string(actual) + "; expected " + expected + ".");
+  }
+  const auto& expected = game.xex_compatibility;
+  if (expected.media_id && info.media_id != expected.media_id) {
+    char actual[9], wanted[9];
+    std::snprintf(actual, sizeof actual, "%08X", info.media_id);
+    std::snprintf(wanted, sizeof wanted, "%08X", expected.media_id);
+    return fail("The XEX Media ID is " + std::string(actual) + "; expected " + wanted + ".");
+  }
+  if (expected.version && info.version != expected.version) {
+    return fail("The XEX version is " + XexVersionString(info.version) + "; expected " +
+                XexVersionString(expected.version) + ".");
+  }
+  if (expected.base_version && info.base_version != expected.base_version) {
+    return fail("The XEX base version is " + XexVersionString(info.base_version) + "; expected " +
+                XexVersionString(expected.base_version) + ".");
+  }
+  return true;
+}
+
+bool IsXexCompatible(const std::string& utf8_xex, const GameInfo& game, std::string* error) {
+  XexExecutionInfo info;
+  if (!ReadXexExecutionInfo(utf8_xex, &info)) {
+    if (error) *error = "The XEX is missing or its execution info is invalid.";
+    return false;
+  }
+  if (!IsXexMetadataCompatible(info, game, error)) return false;
+
+  const std::string& expected_hash = game.xex_compatibility.sha256;
+  if (!expected_hash.empty()) {
+    const std::string actual_hash = trg::update::FileSha256(utf8_xex);
+    if (actual_hash.empty()) {
+      if (error) *error = "The XEX could not be read to verify its SHA-256.";
+      return false;
+    }
+    if (Lower(actual_hash) != Lower(expected_hash)) {
+      if (error) *error = "The XEX SHA-256 does not match the codegen source image.";
+      return false;
+    }
+  }
+  return true;
+}
+
+bool IsGameDataValid(const std::string& utf8_root, const GameInfo& game, std::string* error) {
+  const fs::path root = fs::u8path(utf8_root);
+  if (!IsXexCompatible(Utf8(root / "default.xex"), game, error)) return false;
+
+  for (const std::string& relative : game.required_data_files) {
+    const fs::path path = root / fs::u8path(relative);
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec) || ec) {
+      if (error) *error = "Required game data file is missing: " + relative + ".";
+      return false;
+    }
+    if (fs::file_size(path, ec) == 0 || ec) {
+      if (error) *error = "Required game data file is empty or unreadable: " + relative + ".";
+      return false;
+    }
+  }
+  return true;
 }
 
 GameSource FindGameSource(const std::string& utf8_path, uint32_t want) {

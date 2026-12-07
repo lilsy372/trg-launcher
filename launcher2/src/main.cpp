@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "app.h"
+#include "localization.h"
 #include "sounds.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl2.h"
@@ -160,6 +161,8 @@ const ProjectConfig& Project() { return g_project; }
 int Run(const ProjectConfig& config, int argc, char** argv) {
   g_project = config;
   const std::string& name = g_project.name;
+  trg::TextFileSettings saved_settings(trg::hub::LauncherDir() + "/" + g_project.id + ".txt");
+  trg::hub::SetLanguage(saved_settings.Get("language", "pt-BR"));
   trg::hub::AppOptions options;
   if (!g_project.release_server_env.empty())
     if (const char* server = std::getenv(g_project.release_server_env.c_str())) trg::hub::g_release_server = server;
@@ -224,7 +227,8 @@ int Run(const ProjectConfig& config, int argc, char** argv) {
     ww = 1440;
     wh = 860;
   }
-  SDL_Window* win = SDL_CreateWindow(name.c_str(), SDL_WINDOWPOS_CENTERED,
+  const std::string window_name = trg::hub::Translate(name);
+  SDL_Window* win = SDL_CreateWindow(window_name.c_str(), SDL_WINDOWPOS_CENTERED,
                                      SDL_WINDOWPOS_CENTERED, ww, wh, flags);
   SDL_GLContext ctx = win ? SDL_GL_CreateContext(win) : nullptr;
   if (!ctx || !gl.Init()) {

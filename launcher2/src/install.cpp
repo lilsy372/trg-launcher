@@ -96,27 +96,48 @@ void StartDiscInstall(const GameInfo& game, const std::string& image, GameJobs& 
   const std::string out_dir = GameDataDir(game);
   const uint32_t want = game.title_id;
   const std::string title = game.title;
-  jobs.task.Start("Checking the disc image", [image, out_dir, want, title](trg::Task& task) -> std::string {
-    const uint32_t got = trg::ReadXbox360TitleId(image);
-    if (got == 0) {
-      return "That file is not an Xbox 360 disc image. Choose the .iso file you made from your " + title + " disc.";
-    }
-    if (got != want) {
-      return "That file is " + DescribeTitleId(got, InstallSource::kDisc) + ", not " + title + ". Choose the " + title +
-             " disc image.";
-    }
+  const GameInfo expected_game = game;
+  jobs.task.Start("Checking the disc image",
+                  [image, out_dir, want, title, expected_game](trg::Task& task) -> std::string {
     const std::string staging = out_dir + ".part";
     std::error_code ec;
     fs::remove_all(fs::u8path(staging), ec);
-    task.SetLabel("Copying the game's files from your disc image. This takes a few minutes.");
-    std::string err = trg::ExtractXbox360Disc(task, image, staging);
+    if (ec) return "Could not clear the incomplete install folder: " + ec.message();
+
+    std::string err;
+    const bool extracted_folder = fs::is_directory(fs::u8path(image), ec);
+    if (ec) return "Could not inspect the selected source: " + ec.message();
+    if (extracted_folder) {
+      const GameSource source = FindGameSource(image, want);
+      if (!source.extracted || source.title_id == 0) {
+        return "That folder does not contain an extracted Xbox 360 game with default.xex. Choose the game folder.";
+      }
+      if (source.title_id != want) {
+        return "That folder contains " + DescribeTitleId(source.title_id, InstallSource::kDisc) + ", not " + title +
+               ". Choose the extracted " + title + " folder.";
+      }
+      task.SetLabel("Copying the extracted game files. This takes a few minutes.");
+      err = InstallGameSource(task, source, staging);
+    } else {
+      const uint32_t got = trg::ReadXbox360TitleId(image);
+      if (got == 0) {
+        return "That file is not an Xbox 360 disc image. Choose your .iso image or an extracted game folder.";
+      }
+      if (got != want) {
+        return "That file is " + DescribeTitleId(got, InstallSource::kDisc) + ", not " + title + ". Choose the " + title +
+               " disc image.";
+      }
+      task.SetLabel("Copying the game's files from your disc image. This takes a few minutes.");
+      err = trg::ExtractXbox360Disc(task, image, staging);
+    }
     if (!err.empty()) {
       fs::remove_all(fs::u8path(staging), ec);
       return err;
     }
-    if (!fs::exists(fs::u8path(staging + "/default.xex"), ec)) {
+    std::string incompatibility;
+    if (!IsGameDataValid(staging, expected_game, &incompatibility)) {
       fs::remove_all(fs::u8path(staging), ec);
-      return "The disc image was read, but default.xex was not on it. The image may be damaged.";
+      return "The installed game data is incomplete or incompatible: " + incompatibility;
     }
     fs::remove_all(fs::u8path(out_dir), ec);
     fs::rename(fs::u8path(staging), fs::u8path(out_dir), ec);
@@ -134,7 +155,9 @@ void StartPackageInstall(const GameInfo& game, const std::string& path, GameJobs
   const std::string out_dir = GameDataDir(game);
   const uint32_t want = game.title_id;
   const std::string title = game.title;
-  jobs.task.Start("Looking at your copy of the game", [path, out_dir, want, title](trg::Task& task) -> std::string {
+  const GameInfo expected_game = game;
+  jobs.task.Start("Looking at your copy of the game",
+                  [path, out_dir, want, title, expected_game](trg::Task& task) -> std::string {
     const GameSource source = FindGameSource(path, want);
     if (source.title_id == 0) {
       return "No Xbox 360 game package was found there. Choose the " + title +
@@ -146,15 +169,17 @@ void StartPackageInstall(const GameInfo& game, const std::string& path, GameJobs
     const std::string staging = out_dir + ".part";
     std::error_code ec;
     fs::remove_all(fs::u8path(staging), ec);
+    if (ec) return "Could not clear the incomplete install folder: " + ec.message();
     task.SetLabel("Copying the game's files from your package. This takes a minute or two.");
     std::string err = InstallGameSource(task, source, staging);
     if (!err.empty()) {
       fs::remove_all(fs::u8path(staging), ec);
       return err;
     }
-    if (!fs::exists(fs::u8path(staging + "/default.xex"), ec)) {
+    std::string incompatibility;
+    if (!IsGameDataValid(staging, expected_game, &incompatibility)) {
       fs::remove_all(fs::u8path(staging), ec);
-      return "The package was read, but default.xex was not in it. The package may be damaged.";
+      return "The installed game data is incomplete or incompatible: " + incompatibility;
     }
     fs::remove_all(fs::u8path(out_dir), ec);
     fs::rename(fs::u8path(staging), fs::u8path(out_dir), ec);

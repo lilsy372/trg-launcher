@@ -172,6 +172,9 @@ void DrawHub(App& app, int g) {
                "Play asks for your " + (game.source == InstallSource::kDisc ? "disc image" : "copy of the game") +
                " the first time";
         break;
+      case GameState::kIncompatible:
+        line = "Installed game files are incompatible. Reinstall the supported XEX version.";
+        break;
       case GameState::kInstalled:
         line = "Installed" + (v.empty() ? std::string() : kBullet + ("Version " + v));
         if (!gu.jobs.update_found.empty()) line += kBullet + ("Version " + gu.jobs.update_found + " is out");

@@ -58,6 +58,15 @@ struct GameInfo {
   // for them, separated by commas ("720,1080"); nullptr: 720 only. Other sizes use the runtime's draw scale. (The
   // game side must then keep the video mode the launcher writes; shared/render_quality.cpp sets 1280 x 720.)
   const char* native_heights = nullptr;
+  const char* copy_base_version = nullptr;
+  struct XexCompatibility {
+    uint32_t media_id = 0;
+    uint32_t version = 0;
+    uint32_t base_version = 0;
+    std::string sha256;
+  } xex_compatibility;
+  std::vector<std::string> required_data_files;
+  std::vector<std::string> runtime_files;
 };
 
 // A tile on the Other TRG Projects page. Art links are full URLs (usually SteamGridDB); "" draws a plain card.

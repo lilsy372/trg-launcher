@@ -19,6 +19,7 @@ enum class GameState {
   kNotDownloaded,  // no program files yet: the first button says Download
   kDownloaded,     // program files, but no game files from a disc: Install
   kInstalled,      // ready: Play
+  kIncompatible,   // game files are present, but their default.xex is not supported
 };
 
 const std::vector<GameInfo>& Games();  // Project().games

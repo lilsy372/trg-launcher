@@ -76,6 +76,7 @@ std::string Badge(App& app, int i) {
     case GameState::kNotDownloaded: return "Not installed";
     case GameState::kDownloaded:
       return Games()[i].source == InstallSource::kDisc ? "Needs your disc" : "Needs your copy";
+    case GameState::kIncompatible: return "Unsupported game version";
     default: return "";
   }
 }
@@ -269,6 +270,9 @@ void DrawHome(App& app) {
       case GameState::kDownloaded:
         line = std::string("Ready") + kBullet + "Play asks for your " +
                (game.source == InstallSource::kDisc ? "disc image" : "copy of the game") + " the first time";
+        break;
+      case GameState::kIncompatible:
+        line = "Installed game files are incompatible. Reinstall the supported XEX version.";
         break;
       case GameState::kInstalled: {
         line = app.running_game() == g ? "Playing now" : "Ready to play";

@@ -21,6 +21,7 @@
 #include <trg/platform.h>
 
 #include "app.h"
+#include "localization.h"
 #include "sounds.h"
 
 namespace trg::hub {
@@ -335,7 +336,7 @@ std::vector<Section> GameSections(App& app, int g) {
                {{"1", "Original (720p)"}, {"2", "2x (1440p)"}, {"3", "3x (4K)"}, {"4", "4x"}, {"5", "5x"},
                 {"6", "6x"}});
     }
-    r.Choice("Anti aliasing", "Smooths jagged edges.", "swap_post_effect", "fxaa",
+    r.Choice("Anti aliasing", "Smooths jagged edges.", "swap_post_effect", "none",
              {{"none", "Off"}, {"fxaa", "FXAA"}, {"fxaa_extreme", "FXAA strong"}});
     r.Choice("Texture filtering", "Keeps ground and wall textures sharp when seen at an angle.",
              "anisotropic_override", "3",
@@ -473,7 +474,7 @@ std::vector<Section> GameSections(App& app, int g) {
     if (r.Button("Open the game folder", disc ? "The game's program files and the files from your disc."
                                               : "The game's program files and the files from your copy."))
       trg::OpenInFileManager(GameDir(game));
-    if (st == GameState::kInstalled &&
+    if ((st == GameState::kInstalled || st == GameState::kIncompatible) &&
         r.Button(disc ? "Reinstall from disc" : "Reinstall from your copy",
                  disc ? "Copies the game files from your disc image again." : "Copies the game files from your package again."))
       app.OpenInstall(g);
@@ -493,6 +494,10 @@ std::vector<Section> GameSections(App& app, int g) {
   s.push_back({"Updates", [&app, g](Rows& r) {
     const GameInfo& game = Games()[g];
     GameJobs& jobs = app.game_ui(g).jobs;
+    if (Project().repo.empty()) {
+      r.Paragraph("Updates are not configured for this launcher build.");
+      return;
+    }
     const std::string v = InstalledVersion(game);
     r.Info("Version", v.empty() ? "Not downloaded" : v);
     if (jobs.task.running()) r.Progress(jobs.task.label(), jobs.task.fraction());
@@ -514,10 +519,15 @@ std::vector<Section> GameSections(App& app, int g) {
     r.Info("Xbox 360 title ID", id);
     r.Info("Media ID", game.media_id);
     r.Info(game.source == InstallSource::kDisc ? "Disc version" : "Game version", game.copy_version);
-    r.Info(game.source == InstallSource::kDisc ? "Disc image" : "Package", std::string(game.copy_name) + ", " + game.copy_size);
-    r.Info("SHA1", game.copy_sha1);
-    r.Info("MD5", game.copy_md5);
-    r.Info("CRC32", game.copy_crc32);
+    if (game.copy_base_version && *game.copy_base_version) r.Info("Base version", game.copy_base_version);
+    if (game.copy_name && *game.copy_name)
+      r.Info(game.source == InstallSource::kDisc ? "Disc image" : "Package",
+             std::string(game.copy_name) + ", " + game.copy_size);
+    if (game.copy_sha1 && *game.copy_sha1) r.Info("SHA1", game.copy_sha1);
+    if (game.copy_md5 && *game.copy_md5) r.Info("MD5", game.copy_md5);
+    if (game.copy_crc32 && *game.copy_crc32) r.Info("CRC32", game.copy_crc32);
+    if (!game.xex_compatibility.sha256.empty())
+      r.Info("default.xex SHA-256", game.xex_compatibility.sha256);
     r.Info("Settings file", GameSettingsPath(game));
     if (r.Button("Reset all settings", "Puts every setting of this game back to how it started.")) {
       trg::SettingsStore* store = app.game_ui(g).settings.get();
@@ -558,12 +568,18 @@ void DrawGameSettings(App& app, int g) {
 void DrawCollection(App& app) {
   trg::UpdatesState& up = app.self_updates();
   const trg::UpdaterConfig& cfg = app.self_updater();
+  SetLanguage(app.launcher_settings().Get("language", "pt-BR"));
   std::vector<Section> s;
   s.push_back({"General", [&app](Rows& r) {
-    r.Toggle("Install game updates by themselves", "New versions of the games download and install when the "
-             "launcher starts.", "auto_update", true);
-    r.Toggle("Install launcher updates by themselves", "A new version of this launcher downloads when it starts, "
-             "then it restarts into it.", "update_check", true);
+    if (r.Choice("Language", "Choose the launcher's display language.", "language", "pt-BR",
+                 {{"pt-BR", "Português (Brasil)"}, {"en", "English"}, {"es", "Español"}, {"de", "Deutsch"}}))
+      SetLanguage(app.launcher_settings().Get("language", "pt-BR"));
+    if (!Project().repo.empty()) {
+      r.Toggle("Install game updates by themselves", "New versions of the games download and install when the "
+               "launcher starts.", "auto_update", true);
+      r.Toggle("Install launcher updates by themselves", "A new version of this launcher downloads when it starts, "
+               "then it restarts into it.", "update_check", true);
+    }
     if (r.Toggle("Interface sounds", "Soft sounds as you move around the launcher.", "ui_sounds", true))
       sound::SetEnabled(app.launcher_settings().GetBool("ui_sounds", true));
     if (r.Toggle("Fullscreen", "The launcher fills the screen. F11 switches at any time.", "fullscreen", true)) {
@@ -574,6 +590,10 @@ void DrawCollection(App& app) {
   s.push_back({"Updates", [&app, &up, &cfg](Rows& r) {
     // The launcher's own updates (the TRG updater's state, kept by App::PollSelfUpdate).
     r.Info("Version", Project().version);
+    if (Project().repo.empty()) {
+      r.Paragraph("Launcher updates are not configured for this build.");
+      return;
+    }
     if (up.task.running()) {
       r.Progress(up.task.label(), up.task.fraction());
     } else if (up.restart_ready) {

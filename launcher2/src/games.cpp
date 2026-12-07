@@ -9,6 +9,8 @@
 
 #include <SDL.h>
 
+#include "package.h"
+
 #if defined(_WIN32)
 #include <windows.h>
 #include <shlobj.h>
@@ -155,7 +157,10 @@ std::string SavesDir(const GameInfo& game) {
 GameState DetectState(const GameInfo& game) {
   std::error_code ec;
   if (!fs::exists(PathOf(GameExePath(game)), ec)) return GameState::kNotDownloaded;
-  if (!fs::exists(PathOf(GameDataDir(game) + "/default.xex"), ec)) return GameState::kDownloaded;
+  const std::string xex_path = GameDataDir(game) + "/default.xex";
+  if (!fs::exists(PathOf(xex_path), ec)) return GameState::kDownloaded;
+  if (!IsGameDataValid(GameDataDir(game), game))
+    return GameState::kIncompatible;
   return GameState::kInstalled;
 }
 

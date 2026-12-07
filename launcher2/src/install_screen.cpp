@@ -208,25 +208,30 @@ void CopyCard(const GameInfo& game, ImVec2 a, float w) {
   const Frame& f = F();
   const ProjectConfig& p = Project();
   const bool disc = game.source == InstallSource::kDisc;
+  const bool checks_xex = game.xex_compatibility.media_id || game.xex_compatibility.version ||
+                          game.xex_compatibility.base_version || !game.xex_compatibility.sha256.empty();
   char id[16];
   std::snprintf(id, sizeof id, "%08X", game.title_id);
-  // Everything known about the copy the port was made with. Only the title ID is checked, so another good copy of
-  // the same game works too.
   std::vector<std::pair<const char*, std::string>> lines = {{"Game", game.title}};
   if (!p.made_by.empty()) lines.push_back({"Made by", p.made_by});
   if (!p.console.empty()) lines.push_back({"Console", disc ? p.console : p.console + " (Xbox Live Arcade)"});
   if (!p.region.empty()) lines.push_back({"Region", p.region});
-  lines.insert(lines.end(), {
-      {"Title ID", id},
-      {"Media ID", game.media_id},
-      {disc ? "Disc version" : "Game version", game.copy_version},
-      {disc ? "Tested image" : "Tested package", game.copy_name},
-      {disc ? "Image size" : "Package size", game.copy_size},
-      {"SHA1", game.copy_sha1},
-      {"MD5", game.copy_md5},
-      {"CRC32", game.copy_crc32},
-      {"Installed size", game.installed_size},
-  });
+  lines.push_back({"Title ID", id});
+  if (game.media_id && *game.media_id) lines.push_back({"Media ID", game.media_id});
+  if (game.copy_version && *game.copy_version)
+    lines.push_back({disc ? "Disc version" : "Game version", game.copy_version});
+  if (game.copy_base_version && *game.copy_base_version)
+    lines.push_back({"Base version", game.copy_base_version});
+  if (game.copy_name && *game.copy_name)
+    lines.push_back({disc ? "Tested image" : "Tested package", game.copy_name});
+  if (game.copy_size && *game.copy_size)
+    lines.push_back({disc ? "Image size" : "Package size", game.copy_size});
+  if (game.copy_sha1 && *game.copy_sha1) lines.push_back({"SHA1", game.copy_sha1});
+  if (game.copy_md5 && *game.copy_md5) lines.push_back({"MD5", game.copy_md5});
+  if (game.copy_crc32 && *game.copy_crc32) lines.push_back({"CRC32", game.copy_crc32});
+  if (!game.xex_compatibility.sha256.empty())
+    lines.push_back({"default.xex SHA-256", game.xex_compatibility.sha256});
+  if (game.installed_size && *game.installed_size) lines.push_back({"Installed size", game.installed_size});
   const float line_h = 25 * f.s;
   const ImVec2 b(a.x + w, a.y + 58 * f.s + line_h * float(lines.size()) + (disc ? 64 : 80) * f.s);
   Card(a, b, 0.08f);
@@ -240,8 +245,10 @@ void CopyCard(const GameInfo& game, ImVec2 a, float w) {
     y += line_h;
   }
   Text(f.regular, 12, ImVec2(a.x + 20 * f.s, y + 8 * f.s), White(0.5f),
-       disc ? std::string("Make the image (.iso) from your own disc. Other versions and regions will not work; another "
-                          "good dump of this disc does, as only the title ID is checked.")
+       disc ? (checks_xex
+                   ? std::string("Use your own disc. The extracted default.xex must match the required title, version, "
+                                 "base version, Media ID and SHA-256.")
+                   : std::string("Make the image (.iso) from your own disc. The title ID is checked."))
             : "Copy the package from your own console or its storage: it is the one file in Content\\0000000000000000\\" +
                   std::string(id) + "\\000D0000. A folder it was extracted to works too. The full game is always unlocked.",
        w / f.s - 40);
@@ -339,9 +346,9 @@ void DrawInstall(App& app, int g) {
     } else if (game.source == InstallSource::kPackage) {
       PackageRows(app, g, r);
     } else {
-      r.Paragraph("This recompilation plays the original Xbox 360 game, so it needs a disc image (.iso) that you made "
-                  "from your own " + std::string(game.title) + " disc. The game's files are copied from it. Nothing "
-                  "from the game comes with the launcher.");
+      r.Paragraph("Choose an .iso made from your own " + std::string(game.title) +
+                  " disc, or a folder where you already extracted that disc. The launcher checks the XEX and required "
+                  "data files before completing the install. Nothing from the game comes with the launcher.");
       if (u.jobs.message_is_error && !u.jobs.message.empty()) r.Paragraph(u.jobs.message, false);
       app.discs().Start();
       for (const FoundDisc& d : app.discs().Found(game.title_id)) {
@@ -365,6 +372,11 @@ void DrawInstall(App& app, int g) {
       } else if (r.Button("Choose disc image", "Pick the .iso file, or drop it on this window.")) {
         OpenPicker(app.window(), g, "Choose your " + std::string(game.title) + " disc image");
       }
+#if defined(_WIN32)
+      if (!PickerOpen() &&
+          r.Button("Choose extracted game folder", "Select an extracted folder containing default.xex and game data."))
+        OpenPicker(app.window(), g, "Choose your extracted " + std::string(game.title) + " folder", true);
+#endif
       if (!app.discs().running() && r.Button("Search again", "Looks through this PC for disc images again."))
         app.discs().Rescan();
     }

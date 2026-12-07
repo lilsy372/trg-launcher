@@ -2,9 +2,14 @@
 
 #include "discord_icon.inc"
 #include "steam_icon.inc"
+#include "localization.h"
 #include "sounds.h"
+#include "package.h"
 
+#include <chrono>
 #include <filesystem>
+#include <sstream>
+#include <system_error>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -34,6 +39,7 @@ void App::Start() {
   std::error_code ec;
   fs::create_directories(fs::u8path(LauncherDir() + "/games"), ec);
   launcher_settings_ = std::make_unique<trg::TextFileSettings>(LauncherDir() + "/" + Project().id + ".txt");
+  SetLanguage(launcher_settings_->Get("language", "pt-BR"));
 
 #if defined(_WIN32)
   fonts_ = trg::LoadSystemFonts(18.0f);
@@ -117,16 +123,19 @@ void App::Start() {
 
   if (!options_.offline) {
     art_->Start();
-    // Updates install by themselves ("update them automatically when a new
-    // version has been released"); the launcher checks once at startup.
+    if (!Project().repo.empty()) {
+      // Updates install by themselves ("update them automatically when a new
+      // version has been released"); the launcher checks once at startup.
 #if defined(_WIN32)  // on Linux the games come inside the launcher's AppImage and update with it
-    if (launcher_settings_->GetBool("auto_update", true)) {
-      for (int i = 0; i < GameCount(); ++i) {
-        if (states_[i] != GameState::kNotDownloaded) StartDownload(Games()[i], games_[i]->jobs, true);
+      if (launcher_settings_->GetBool("auto_update", true)) {
+        for (int i = 0; i < GameCount(); ++i) {
+          if (states_[i] != GameState::kNotDownloaded) StartDownload(Games()[i], games_[i]->jobs, true);
+        }
       }
-    }
 #endif
-    if (launcher_settings_->GetBool("update_check", true)) trg::StartUpdateCheck(self_updates_, self_updater_, "stable");
+      if (launcher_settings_->GetBool("update_check", true))
+        trg::StartUpdateCheck(self_updates_, self_updater_, "stable");
+    }
   } else {
     g_art_downloads_allowed = false;
     art_->Start();  // still loads what is cached; downloads are skipped while offline
@@ -234,6 +243,7 @@ const char* App::PrimaryLabel(int game) const {
     case GameState::kNotDownloaded: return "Download";
     case GameState::kDownloaded: return "Play";  // asks for the player's copy first (the games come in the zip)
     case GameState::kInstalled: return "Play";
+    case GameState::kIncompatible: return "Reinstall game files";
   }
   return "";
 }
@@ -253,11 +263,14 @@ void App::PrimaryAction(int game) {
     case GameState::kInstalled:
       Play(game);
       break;
+    case GameState::kIncompatible:
+      OpenInstall(game);
+      break;
   }
 }
 
 void App::Play(int game) {
-  if (launcher_settings_->GetBool("return_note_seen", false)) {
+  if (Project().from_launcher_flag.empty() || launcher_settings_->GetBool("return_note_seen", false)) {
     LaunchGame(game);
     return;
   }
@@ -322,11 +335,48 @@ bool App::LaunchGame(int game) {
     return false;
   }
   const GameInfo& g = Games()[game];
-  std::vector<std::string> args = {"--game_data_root=" + GameDataDir(g)};
-  // Back and Start, or holding Esc, closes the game (game_side/return_to_launcher.cpp).
+  std::string incompatibility;
+  if (!IsGameDataValid(GameDataDir(g), g, &incompatibility)) {
+    SetToast("The installed game data cannot be started: " + incompatibility, true);
+    states_[game] = DetectState(g);
+    return false;
+  }
+  for (const std::string& file : g.runtime_files) {
+    const fs::path path = fs::u8path(GameDir(g)) / fs::u8path(file);
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec) || ec) {
+      SetToast("The runtime is incomplete; required file is missing: " + file, true);
+      return false;
+    }
+  }
+
+  const std::string user_data_root =
+      options_.test_play >= 0 ? LauncherDir() + "/test-userdata" : SavesDir(g);
+  if (user_data_root.empty()) {
+    SetToast("The Windows Documents folder for game data could not be located.", true);
+    return false;
+  }
+  const std::string cache_root = CacheDir() + "/" + g.id;
+  const std::string log_dir = LauncherDir() + "/logs/" + g.id;
+  const auto run_id = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::system_clock::now().time_since_epoch())
+                          .count();
+  const std::string log_file = log_dir + "/run-" + std::to_string(run_id) + ".log";
+  for (const std::string& dir : {user_data_root, cache_root, log_dir}) {
+    std::error_code ec;
+    fs::create_directories(fs::u8path(dir), ec);
+    if (ec) {
+      SetToast("Could not prepare " + dir + ": " + ec.message(), true);
+      return false;
+    }
+  }
+
+  std::vector<std::string> args = {"--game_data_root=" + GameDataDir(g),
+                                   "--user_data_root=" + user_data_root,
+                                   "--cache_root=" + cache_root,
+                                   "--log_file=" + log_file};
+  // Only projects with a matching game-side hook receive its return-to-launcher flag.
   if (!Project().from_launcher_flag.empty()) args.push_back(Project().from_launcher_flag);
-  // Testing (--test-play): never the player's own saves in Documents, a private folder instead.
-  if (options_.test_play >= 0) args.push_back("--user_data_root=" + LauncherDir() + "/test-userdata");
   // Features::output_resolution: the default size is written before the first Play, so the game gets it too.
   if (Project().features.output_resolution) SetOutput(*games_[game]->settings, g, 1920, 1080, true);
   return Launch(GameExePath(g), GameDir(g), args, g.title, game);
@@ -353,7 +403,8 @@ bool App::Launch(const std::string& exe, const std::string& dir_utf8, const std:
   si.cb = sizeof si;
   PROCESS_INFORMATION pi{};
   if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
-    SetToast(title + " could not be started.", true);
+    const DWORD error = GetLastError();
+    SetToast(title + " could not be started: " + std::system_category().message(int(error)), true);
     return false;
   }
   CloseHandle(pi.hThread);
@@ -395,12 +446,22 @@ bool App::Launch(const std::string& exe, const std::string& dir_utf8, const std:
 void App::Idle() {
 #if defined(_WIN32)
   const bool ended = process_ && WaitForSingleObject(static_cast<HANDLE>(process_), 0) == WAIT_OBJECT_0;
+  DWORD exit_code = 0;
+  const bool have_exit_code = ended && GetExitCodeProcess(static_cast<HANDLE>(process_), &exit_code);
   if (ended) CloseHandle(static_cast<HANDLE>(process_));
 #else
   int wstatus = 0;
   const bool ended = process_ && waitpid(pid_t(reinterpret_cast<intptr_t>(process_)), &wstatus, WNOHANG) > 0;
 #endif
   if (ended) {
+#if defined(_WIN32)
+    if (have_exit_code && exit_code != 0) {
+      std::ostringstream message;
+      message << (running_game_ < GameCount() ? Games()[running_game_].title : "The game")
+              << " exited with code 0x" << std::hex << std::uppercase << exit_code << ". Check its log under logs.";
+      SetToast(message.str(), true);
+    }
+#endif
     process_ = nullptr;
     if (running_game_ >= 0 && running_game_ < GameCount()) {
       games_[running_game_]->achievements.loaded = false;  // it may have unlocked some
@@ -444,6 +505,7 @@ void App::DropFile(const std::string& path) {
 // on, the new version found at startup installs by itself and the launcher restarts into it as soon as nothing
 // else is going on (no game running, no download, no install, nothing open).
 void App::PollSelfUpdate() {
+  if (Project().repo.empty()) return;
   trg::UpdatesState& up = self_updates_;
   std::string error;
   if (const trg::Task::State st = up.task.Finish(&error); st != trg::Task::State::kIdle) {

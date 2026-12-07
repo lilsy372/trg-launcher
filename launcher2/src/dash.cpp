@@ -2,6 +2,7 @@
 
 #include <SDL.h>
 
+#include "localization.h"
 #include "sounds.h"
 
 #include <algorithm>
@@ -301,11 +302,12 @@ void DrawAchievement() {
   const Frame& f = g_f;
   const float s = f.s;
   ImDrawList* dl = ImGui::GetForegroundDrawList();
-  const std::string line1 = "Achievement unlocked";
+  const std::string line1 = Translate("Achievement unlocked");
   const std::string line2 = g_note.points ? std::to_string(g_note.points) + "G   " + g_note.title : g_note.title;
   const float h = 70 * s, r = h * 0.5f;
+  const std::string localized_line2 = Translate(line2);
   const float text_w = std::max(f.regular->CalcTextSizeA(16 * s, FLT_MAX, 0, line1.c_str()).x,
-                                f.semibold->CalcTextSizeA(20 * s, FLT_MAX, 0, line2.c_str()).x);
+                                f.semibold->CalcTextSizeA(20 * s, FLT_MAX, 0, localized_line2.c_str()).x);
   const float full_w = h + 22 * s + text_w + 34 * s;
   const float w = h + (full_w - h) * unfold;
   const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -322,7 +324,7 @@ void DrawAchievement() {
       const float tx = x0 + h + 18 * s;
       dl->PushClipRect(b0, ImVec2(b1.x - 14 * s, b1.y), true);
       dl->AddText(f.regular, 16 * s, ImVec2(tx, y0 + 12 * s), IM_COL32(200, 205, 210, int(255 * alpha)), line1.c_str());
-      dl->AddText(f.semibold, 20 * s, ImVec2(tx, y0 + 33 * s), White(alpha), line2.c_str());
+      dl->AddText(f.semibold, 20 * s, ImVec2(tx, y0 + 33 * s), White(alpha), localized_line2.c_str());
       dl->PopClipRect();
     }
   }
@@ -379,13 +381,15 @@ float Wheel() { return g_modal.kind == Modal::Kind::kNone ? ImGui::GetIO().Mouse
 ImU32 Accent(const ImVec4& c, float a) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, c.w * a)); }
 
 void Text(ImFont* font, float size, ImVec2 pos, ImU32 col, const std::string& text, float wrap) {
-  g_f.dl->AddText(font, size * g_f.s, pos, col, text.c_str(), text.c_str() + text.size(),
+  const std::string localized = Translate(text);
+  g_f.dl->AddText(font, size * g_f.s, pos, col, localized.c_str(), localized.c_str() + localized.size(),
                   wrap > 0 ? wrap * g_f.s : 0.0f);
 }
 
 ImVec2 TextSize(ImFont* font, float size, const std::string& text, float wrap) {
-  return font->CalcTextSizeA(size * g_f.s, FLT_MAX, wrap > 0 ? wrap * g_f.s : 0.0f, text.c_str(),
-                             text.c_str() + text.size());
+  const std::string localized = Translate(text);
+  return font->CalcTextSizeA(size * g_f.s, FLT_MAX, wrap > 0 ? wrap * g_f.s : 0.0f, localized.c_str(),
+                             localized.c_str() + localized.size());
 }
 
 void TextRight(ImFont* font, float size, ImVec2 right_top, ImU32 col, const std::string& text) {
@@ -636,13 +640,14 @@ void DrawToast() {
   if (g_toast.empty() || ImGui::GetTime() > g_toast_until) return;
   const Frame& f = g_f;
   ImDrawList* dl = ImGui::GetForegroundDrawList();
-  const ImVec2 t = f.regular->CalcTextSizeA(16 * f.s, FLT_MAX, 0, g_toast.c_str());
+  const std::string localized = Translate(g_toast);
+  const ImVec2 t = f.regular->CalcTextSizeA(16 * f.s, FLT_MAX, 0, localized.c_str());
   const ImVec2 pad(20 * f.s, 12 * f.s);
   const float drop = (1.0f - Ease(g_toast_since, 0.25)) * 30 * f.s;  // slides down into place, under the top line
   const ImVec2 a(f.o.x + (f.size.x - t.x) * 0.5f - pad.x, f.Y(64) - drop);
   const ImVec2 b(a.x + t.x + pad.x * 2, a.y + t.y + pad.y * 2);
   dl->AddRectFilled(a, b, g_toast_error ? IM_COL32(150, 40, 40, 240) : IM_COL32(36, 37, 42, 240), 10 * f.s);
-  dl->AddText(f.regular, 16 * f.s, ImVec2(a.x + pad.x, a.y + pad.y), White(), g_toast.c_str());
+  dl->AddText(f.regular, 16 * f.s, ImVec2(a.x + pad.x, a.y + pad.y), White(), localized.c_str());
 }
 
 void Confirm(std::string title, std::string text, std::string yes_label, std::function<void()> on_yes) {
